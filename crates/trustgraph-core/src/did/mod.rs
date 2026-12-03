@@ -26,7 +26,7 @@ pub mod webvh;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value as Json};
 
-pub use proof::{proof_created, sign_atom_as, verify_atom_with};
+pub use proof::{proof_created, sign_as, sign_atom_as, verify_atom_with, verify_with};
 
 use crate::{Did, Error, PublicKey, Result};
 
@@ -284,6 +284,60 @@ impl DidDocument {
             Relationship::Embedded(m) => self.absolute(&m.id),
         });
         ids.into_iter().find(|id| self.assertion_key(id).is_ok_and(|k| k == *key))
+    }
+}
+
+/// A DID, resolved by the caller: what signatures by that DID are checked
+/// against.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Resolved {
+    /// `did:key` or `did:web`: one document.
+    Document(Box<DidDocument>),
+    /// `did:webvh`: the whole verified history.
+    Log(webvh::DidLog),
+}
+
+impl Resolved {
+    /// A `did:key`, resolved without any I/O.
+    #[must_use]
+    pub fn did_key(did: &Did) -> Self {
+        Self::Document(Box::new(DidDocument::for_did_key(did)))
+    }
+
+    /// The DID.
+    #[must_use]
+    pub fn did(&self) -> &str {
+        match self {
+            Self::Document(doc) => &doc.id,
+            Self::Log(log) => &log.did,
+        }
+    }
+
+    /// The document to check `secured`'s proof against: for `did:webvh`,
+    /// the version in force when it was signed (its proof's `created`), so
+    /// signatures made before a key rotation stay valid.
+    ///
+    /// # Errors
+    ///
+    /// Fails for a `did:webvh` that did not exist, or was deactivated, at
+    /// that time.
+    pub fn document_for(&self, secured: &Json) -> Result<DidDocument> {
+        match self {
+            Self::Document(doc) => Ok((**doc).clone()),
+            Self::Log(log) => log.document_at(proof_created(secured)),
+        }
+    }
+
+    /// The current document: the one to sign with.
+    ///
+    /// # Errors
+    ///
+    /// Fails for a deactivated `did:webvh`.
+    pub fn latest(&self) -> Result<DidDocument> {
+        match self {
+            Self::Document(doc) => Ok((**doc).clone()),
+            Self::Log(log) => log.document_at(None),
+        }
     }
 }
 

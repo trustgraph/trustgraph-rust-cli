@@ -34,10 +34,11 @@ const keyDoc: TG.DidDocument = tg.resolveDidKey(me.did);
 const withDoc: TG.Verification = tg.verifyWith(credential, keyDoc);
 const withLog: TG.Verification = tg.verifyWith(credential, { didLog: "" });
 const resolution: TG.DidResolution = tg.resolveDidWebvh("did:webvh:Qm:example.com", "", { versionNumber: 1 });
+const fedWith: TG.FeedVerification = tg.verifyFeedWith(feed.index, feed.atoms, keyDoc);
 
 // @ts-expect-error depth must be a number
 tg.lens([], me.did, { depth: "3" });
 // @ts-expect-error only dot and mermaid
 tg.renderLens([], me.did, "svg");
 
-export { atom, best, id, fromSeed, url, withDoc, withLog, resolution, firstHop, dot, mermaid, owner, rating, sampleSize, back };
+export { atom, best, id, fromSeed, rating, sampleSize, back, firstHop, dot, mermaid, owner, url, withDoc, withLog, resolution, fedWith };

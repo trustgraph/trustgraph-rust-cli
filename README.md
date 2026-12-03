@@ -199,6 +199,10 @@ trust publish --out site --well-known    # site/.well-known/trust/{index.json,at
 trust follow alice.example               # → https://alice.example/.well-known/trust/index.json
 ```
 
+To publish as your domain rather than as a `did:key`, give the key a
+`did:webvh` (or `did:web`) identity first; the feed is then that DID's, and
+survives key rotation ([identity](doc/identity.md#publishing-a-feed-as-a-didweb-or-didwebvh)).
+
 Pulls are cheap: `trust` remembers each feed's `ETag`, so an unchanged feed
 costs one `304 Not Modified`. It also pins each feed's owner and refuses to
 go back to an older copy. A local directory or `file://` URL works in place

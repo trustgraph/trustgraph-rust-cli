@@ -5,6 +5,8 @@
 //! `trustgraph-core`, including those read back from the cache, so a
 //! tampered cache can't make a forged credential verify.
 
+use std::cell::RefCell;
+use std::collections::HashSet;
 use std::fs;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -16,7 +18,7 @@ use serde_json::Value as Json;
 use trustgraph_core::api::Verification;
 use trustgraph_core::did::web::WebDid;
 use trustgraph_core::did::webvh::{self, DidLog};
-use trustgraph_core::did::{self, DidDocument, Method};
+use trustgraph_core::did::{self, DidDocument, Method, Resolved};
 use trustgraph_core::{ContentId, Did, TrustAtom, api, credential};
 
 use crate::home::Home;
@@ -27,26 +29,6 @@ const MAX_BODY: u64 = 8 * 1024 * 1024;
 const WEB_TTL: SignedDuration = SignedDuration::from_secs(3600);
 /// For tests only: fetch from this loopback origin instead of `https://<domain>`.
 pub const ORIGIN_OVERRIDE_ENV: &str = "TRUST_DID_TEST_ORIGIN";
-
-/// A resolved DID.
-#[derive(Debug)]
-pub enum Resolved {
-    /// `did:key` or `did:web`: one document.
-    Document(Box<DidDocument>),
-    /// `did:webvh`: the whole verified history.
-    Log(DidLog),
-}
-
-impl Resolved {
-    /// The document to check a credential's signature against: for
-    /// `did:webvh`, the version in force when it was signed.
-    pub fn document_for(&self, credential: &Json) -> trustgraph_core::Result<DidDocument> {
-        match self {
-            Self::Document(doc) => Ok((**doc).clone()),
-            Self::Log(log) => log.document_at(did::proof_created(credential)),
-        }
-    }
-}
 
 /// What the cache keeps for a DID: the raw bytes, as fetched.
 #[derive(Debug, Serialize, Deserialize)]
@@ -65,6 +47,10 @@ pub struct Resolver {
     offline: bool,
     origin_override: Option<String>,
     agent: ureq::Agent,
+    /// DIDs fetched afresh in this run, bypassing the cache (at most once each).
+    refreshed: RefCell<HashSet<String>>,
+    /// DIDs whose next resolution skips the cache.
+    bypass_cache: RefCell<HashSet<String>>,
 }
 
 impl Resolver {
@@ -76,14 +62,36 @@ impl Resolver {
                 bail!("{ORIGIN_OVERRIDE_ENV} must be a loopback http:// origin (it is for tests)");
             }
         }
-        let agent = ureq::Agent::config_builder()
-            .https_only(origin_override.is_none())
-            .timeout_global(Some(Duration::from_secs(20)))
-            .http_status_as_error(false)
-            .user_agent(format!("trust/{} (+https://trustgraph.net)", env!("CARGO_PKG_VERSION")))
-            .build()
-            .into();
-        Ok(Self { cache_dir: home.cache_dir().join("did"), offline, origin_override, agent })
+        let agent = crate::http::agent(Duration::from_secs(20), origin_override.is_none());
+        Ok(Self {
+            cache_dir: home.cache_dir().join("did"),
+            offline,
+            origin_override,
+            agent,
+            refreshed: RefCell::default(),
+            bypass_cache: RefCell::default(),
+        })
+    }
+
+    /// Whether the network is off limits (`--offline`).
+    pub fn offline(&self) -> bool {
+        self.offline
+    }
+
+    /// Resolves `did` and checks a signature with `check`. If that fails
+    /// against a copy of a did:web or did:webvh from the cache, the DID is
+    /// fetched again (once per run) and checked again: its keys may have
+    /// been rotated since it was cached.
+    pub fn with_resolved<T>(&self, did: &str, check: impl Fn(&Resolved) -> Result<T>) -> Result<T> {
+        let first = self.resolve(did).and_then(|resolved| check(&resolved));
+        let remote = Method::of(did).is_ok_and(|m| m == Method::Web || m == Method::WebVh);
+        match first {
+            Err(_) if remote && !self.offline && self.refreshed.borrow_mut().insert(did.to_owned()) => {
+                self.bypass_cache.borrow_mut().insert(did.to_owned());
+                check(&self.resolve(did)?)
+            }
+            result => result,
+        }
     }
 
     /// Resolves any supported DID (`did:key`, `did:web`, `did:webvh`).
@@ -93,7 +101,7 @@ impl Resolver {
             bail!("expected a DID, not a DID URL: `{did}{rest}`");
         }
         match Method::of(did)? {
-            Method::Key => Ok(Resolved::Document(Box::new(DidDocument::for_did_key(&did.parse::<Did>()?)))),
+            Method::Key => Ok(Resolved::did_key(&did.parse::<Did>()?)),
             Method::Web => self.resolve_web(did),
             Method::WebVh => Ok(Resolved::Log(self.resolve_webvh(did)?)),
             _ => bail!("cannot resolve `{did}`: only did:key, did:web and did:webvh are supported"),
@@ -162,7 +170,9 @@ impl Resolver {
             .ok()
             .and_then(|json| serde_json::from_str::<Cached>(&json).ok())
             .filter(|c| c.did == did && valid(c).is_ok());
+        let bypass = self.bypass_cache.borrow_mut().remove(did);
         match entry {
+            Some(_) if bypass && !self.offline => Ok(None),
             Some(entry) if self.offline || fresh(&entry) => Ok(Some(entry)),
             None if self.offline => bail!(
                 "offline: {did} is not in the cache (resolve it once online, or use `trust did resolve {did} --log FILE`)"
@@ -240,8 +250,9 @@ impl Resolver {
     }
 
     fn verify_resolved(&self, credential: &Json, issuer: &str) -> Result<(ContentId, TrustAtom)> {
-        let document = self.resolve(issuer)?.document_for(credential)?;
-        let atom = did::verify_atom_with(credential, &document)?;
+        let atom = self.with_resolved(issuer, |resolved| {
+            Ok(did::verify_atom_with(credential, &resolved.document_for(credential)?)?)
+        })?;
         Ok((atom.id()?, atom))
     }
 }

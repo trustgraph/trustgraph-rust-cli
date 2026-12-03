@@ -9,7 +9,13 @@ mirrored or cached anywhere.
 `trust publish` writes a feed, `trust follow` and `trust pull` read them. The
 format and its verification live in
 [`trustgraph_core::feed`](../crates/trustgraph-core/src/feed.rs) (pure, no
-I/O) and are exposed to JavaScript as `buildFeed` and `verifyFeed`.
+I/O) and are exposed to JavaScript as `buildFeed`, `verifyFeed` and
+`verifyFeedWith`.
+
+A feed's owner can be any DID `trust` resolves: a `did:key` (the default),
+or a [`did:web` or `did:webvh`](identity.md), so an organisation can sign
+its feed with its own domain, and a `did:webvh` owner can rotate keys
+without losing its followers or its older atoms.
 
 > Status: provisional, like the rest of the data format before 1.0
 > (roadmap Phase 1).
@@ -72,11 +78,11 @@ Blank lines are ignored. Duplicate atoms are dropped when publishing.
 | Field | Meaning |
 |---|---|
 | `type` | Always `TrustFeedIndex` |
-| `owner` | The DID that signs the index and issued every atom |
+| `owner` | The DID that signs the index and issued every atom: `did:key`, `did:web` or `did:webvh` |
 | `updated` | When the feed was published (RFC 3339, whole seconds). Passed in by the publisher; the core never reads a clock |
 | `atoms.count` | Number of non-blank lines in `atoms.ndjson` |
 | `atoms.digest` | SHA2-256 multihash (`Qm…`, base58btc) of the exact bytes of `atoms.ndjson` |
-| `proof` | An `eddsa-jcs-2022` Data Integrity proof by `owner`, made with the same code that signs atoms |
+| `proof` | An `eddsa-jcs-2022` Data Integrity proof by `owner`, made with the same code that signs atoms. Its `verificationMethod` is one of the owner's `assertionMethod` keys: `did:key:z6Mk…#z6Mk…`, or for example `did:webvh:Qm…:example.com#key-2` |
 
 The index is small and changes whenever the atoms do, so it is the only file
 a reader needs to poll.
@@ -86,7 +92,10 @@ a reader needs to poll.
 A feed is accepted only if **all** of these hold. One failure rejects the
 whole feed, and nothing from it is stored.
 
-1. The index's proof verifies, and was made by `owner`.
+1. The index's proof verifies, and was made by `owner`: with one of the
+   `assertionMethod` keys of the owner's DID document. A `did:key` is its
+   own document; a `did:web` or `did:webvh` owner is resolved first (see
+   below).
 2. `type` is `TrustFeedIndex`.
 3. The SHA2-256 multihash of the bytes of `atoms.ndjson` equals `atoms.digest`.
 4. Every line of `atoms.ndjson` is a signed Trust Atom credential whose proof
@@ -96,6 +105,18 @@ whole feed, and nothing from it is stored.
 The digest check (3) catches any change to the atoms file after the index
 was signed. The per-atom check (4) means even a re-signed index can't vouch
 for a forged or foreign atom.
+
+For a `did:webvh` owner, every signature (the index's and each atom's) is
+checked against the version of the owner's DID document in force when it
+was made (its proof's `created`), exactly as for single atoms. So atoms
+signed before a key rotation stay valid in later feeds, and a key retired
+by a rotation can no longer sign a newer index.
+
+In the core, `feed::verify` (JS `verifyFeed`) handles `did:key` owners with
+no I/O. For other owners, the caller reads `feed::owner(index)`, resolves
+it, and passes the result to `feed::verify_with` (JS `verifyFeedWith(index,
+atoms, resolved)`, where `resolved` is the owner's DID document or
+`{didLog, didWitness?}`, as for `verifyWith`).
 
 ## Following feeds with `trust`
 
@@ -132,7 +153,15 @@ directory (`trust info` shows where):
   and `atoms.ndjson` is not downloaded again.
 - **Owner pinning.** The owner's DID is recorded on the first pull. A later
   index signed by anyone else is rejected (unfollow and follow again to
-  accept a new owner).
+  accept a new owner). A different owner is rejected before it is resolved.
+  A `did:webvh` key rotation does not change the DID, so it keeps the pin.
+- **Resolving owners.** A `did:web` or `did:webvh` owner is resolved over
+  HTTPS with the same resolver and on-disk cache as `trust verify` (see
+  [identity](identity.md)). If a feed does not verify against a cached copy
+  (for example, the owner has just rotated keys), the DID is fetched again,
+  once, and the feed checked again.
+- **`--offline`.** No feed is fetched over the network; local feeds still
+  work, with their owners resolved from the cache only.
 - **No rollbacks.** An index older than the last one pulled is rejected, so
   an old copy of a feed can't be replayed.
 
@@ -148,14 +177,16 @@ trust publish --as work                        # publish another key's atoms (sa
 ```
 
 `trust publish` writes every signed atom in your store whose source is your
-DID. Unsigned atoms are skipped (with a note on stderr). With
+DID: the key's `did:web` or `did:webvh` if it has one (`trust did show`),
+otherwise its `did:key`. The index is signed with the key's current
+`assertionMethod` entry. For a `did:webvh`, publish the DID's log
+(`did.jsonl`) next to the feed, for example both on the same GitHub Pages
+site, and republish the log after `trust did webvh rotate`. Unsigned atoms are skipped (with a note on stderr). With
 `--well-known` it also creates an empty `.nojekyll` at the site root, because
 GitHub Pages (Jekyll) does not serve directories that start with a dot.
 
 ## Not yet
 
-- **`did:web`**, so an organisation can sign its feed with its own domain
-  rather than a `did:key`.
 - Incremental feeds (paging or appending for very large feeds), and
   revocation of published atoms.
 - Other transports, such as IPFS (atom IDs are already SHA2-256 multihashes).

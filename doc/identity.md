@@ -132,14 +132,19 @@ the old key then stop verifying, which is why `did:webvh` is preferred.
 
 ## Verifying atoms from did:web and did:webvh issuers
 
-`trust verify` and `trust add` resolve the issuer when it isn't a `did:key`:
+`trust verify`, `trust add`, and `trust follow` / `trust pull` (for a
+feed's owner, see [feeds](feeds.md)) resolve the DID when it isn't a
+`did:key`:
 
 - They fetch over HTTPS only, with a 20 s timeout and an 8 MiB limit.
 - They cache what they fetch in `<trust home>/cache/did/`. A `did:web` is
   kept for an hour; a `did:webvh` for its `ttl` (default an hour). The
   cache is re-verified every time it is read.
+- If a signature does not verify against a cached copy (the signer may have
+  just rotated keys), the DID is fetched again, once per run, and checked
+  again.
 - `--offline` (or `TRUST_OFFLINE=1`) never touches the network and uses the
-  cache, however old.
+  cache, however old. `trust pull` then only reads local feeds.
 - To verify offline without ever fetching, load a log you were given:
   `trust did resolve DID --log did.jsonl [--witness did-witness.json]`
   verifies it and caches it.
@@ -162,6 +167,21 @@ const result = credential.issuer.startsWith("did:webvh:")
   : tg.verifyWith(credential, JSON.parse(text));  // a did:web document
 tg.resolveDidWebvh(did, text, { versionNumber: 1 }); // {didDocument, didDocumentMetadata}
 tg.resolveDidKey(did);                                // no fetch needed
+```
+
+## Publishing a feed as a did:web or did:webvh
+
+`trust publish --as NAME` publishes as the DID key `NAME` signs as: once
+`trust did webvh create --key NAME` has run, the feed's `owner` is the
+`did:webvh`, and its index is signed with the current `#key-N`. Followers
+pin that DID, so a key rotation keeps them: after `trust did webvh rotate`,
+republish `did.jsonl` and the feed (atoms signed with the old key stay
+valid). Publish the log and the feed on the same site:
+
+```sh
+trust did webvh create --domain alice.github.io -o site/.well-known/did.jsonl
+trust publish --out site --well-known    # site/.well-known/trust/{index.json,atoms.ndjson}
+# followers: trust follow alice.github.io
 ```
 
 ## Hosting on GitHub Pages

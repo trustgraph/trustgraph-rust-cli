@@ -199,15 +199,33 @@ pub struct FeedVerification {
     pub error: Option<String>,
 }
 
-/// Verifies a feed: `index` is the parsed `index.json`, `atoms` the exact
-/// text of `atoms.ndjson`. Never fails: an invalid feed is reported in the
-/// result, and is all-or-nothing (one bad atom invalidates the feed).
+/// Verifies a feed owned by a `did:key`: `index` is the parsed
+/// `index.json`, `atoms` the exact text of `atoms.ndjson`. Never fails: an
+/// invalid feed is reported in the result, and is all-or-nothing (one bad
+/// atom invalidates the feed). For other owners, use [`verify_feed_with`].
 #[must_use]
 pub fn verify_feed(index: &Json, atoms: &str) -> FeedVerification {
-    match feed::verify(index, atoms) {
+    feed_verification(feed::verify(index, atoms))
+}
+
+/// Verifies a feed against its owner's DID, resolved by the caller, as for
+/// [`verify_with`]: the owner's DID document (`did:web`, or
+/// [`resolve_did_key`]), or `{didLog, didWitness?}` for a `did:webvh`
+/// owner. Each signature is checked against the owner's keys as they were
+/// when it was made. Never fails.
+#[must_use]
+pub fn verify_feed_with(index: &Json, atoms: &str, resolved: &Json) -> FeedVerification {
+    let result = feed::owner(index)
+        .and_then(|owner| resolved_did(&owner, resolved))
+        .and_then(|owner| feed::verify_with(index, atoms, &owner));
+    feed_verification(result)
+}
+
+fn feed_verification(result: Result<feed::VerifiedFeed>) -> FeedVerification {
+    match result {
         Ok(verified) => FeedVerification {
             valid: true,
-            owner: Some(verified.owner.to_string()),
+            owner: Some(verified.owner),
             updated: Some(verified.index.updated.to_string()),
             ids: Some(verified.records.iter().map(|r| r.id.to_string()).collect()),
             atoms: Some(verified.records.into_iter().map(|r| r.atom).collect()),
@@ -421,18 +439,10 @@ pub fn resolve_did_webvh(did: &str, did_log: &str, options: &WebvhOptions) -> Re
 /// Never fails: an invalid credential is reported in the result.
 #[must_use]
 pub fn verify_with(credential: &Json, resolved: &Json) -> Verification {
-    let document = || -> Result<DidDocument> {
-        let Some(log) = resolved.get("didLog") else { return DidDocument::from_json(resolved) };
-        let log = log.as_str().ok_or_else(|| Error::InvalidInput("`didLog` must be a string".into()))?;
-        let witness = match resolved.get("didWitness") {
-            None | Some(Json::Null) => None,
-            Some(w) => Some(w.as_str().ok_or_else(|| Error::InvalidInput("`didWitness` must be a string".into()))?),
-        };
-        let issuer = credential::from_credential(credential)?.source;
-        webvh::verify_log(&issuer, log, witness, None)?.document_at(dids::proof_created(credential))
-    };
-    let result =
-        document().and_then(|doc| dids::verify_atom_with(credential, &doc)).and_then(|atom| Ok((atom.id()?, atom)));
+    let result = credential::from_credential(credential)
+        .and_then(|atom| resolved_did(&atom.source, resolved))
+        .and_then(|issuer| dids::verify_atom_with(credential, &issuer.document_for(credential)?))
+        .and_then(|atom| Ok((atom.id()?, atom)));
     match result {
         Ok((id, atom)) => Verification {
             valid: true,
@@ -443,6 +453,19 @@ pub fn verify_with(credential: &Json, resolved: &Json) -> Verification {
         },
         Err(err) => Verification { valid: false, id: None, issuer: None, atom: None, error: Some(err.to_string()) },
     }
+}
+
+/// `did`, resolved by the caller: its DID document, or `{didLog, didWitness?}`.
+fn resolved_did(did: &str, resolved: &Json) -> Result<dids::Resolved> {
+    let Some(log) = resolved.get("didLog") else {
+        return Ok(dids::Resolved::Document(Box::new(DidDocument::from_json(resolved)?)));
+    };
+    let log = log.as_str().ok_or_else(|| Error::InvalidInput("`didLog` must be a string".into()))?;
+    let witness = match resolved.get("didWitness") {
+        None | Some(Json::Null) => None,
+        Some(w) => Some(w.as_str().ok_or_else(|| Error::InvalidInput("`didWitness` must be a string".into()))?),
+    };
+    Ok(dids::Resolved::Log(webvh::verify_log(did, log, witness, None)?))
 }
 
 /// Converts atoms, credentials (proofs are not checked, and are dropped) or
@@ -718,6 +741,16 @@ mod tests {
         assert!(!verify_with(&late, &resolved).valid);
         // `verify` alone can't resolve did:webvh.
         assert!(!verify(&new).valid);
+
+        // Feeds owned by the did:webvh verify against its log too.
+        let owner = dids::Resolved::Log(webvh::verify_log(&did, &log, None, None).unwrap());
+        let feed = feed::build_as(&[old, new], &k2, &owner, t("2026-02-03T00:00:00Z")).unwrap();
+        let result = verify_feed_with(&feed.index, &feed.atoms, &resolved);
+        assert!(result.valid, "{result:?}");
+        assert_eq!(result.owner.as_deref(), Some(did.as_str()));
+        assert!(verify_feed(&feed.index, &feed.atoms).error.unwrap().contains("not a did:key"));
+        let wrong = verify_feed_with(&feed.index, &feed.atoms, &resolve_did_key(&alice().did).unwrap());
+        assert!(!wrong.valid);
 
         let options = WebvhOptions { version_number: Some(1), ..WebvhOptions::default() };
         let resolution = resolve_did_webvh(&did, &log, &options).unwrap();

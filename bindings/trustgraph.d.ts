@@ -269,5 +269,7 @@ export function renderLens(
 ): string;
 /** Builds a feed from credentials all signed by the key's owner. `updated` is RFC 3339. */
 export function buildFeed(credentials: Credential[], secretKeyMultibase: string, updated: string): Feed;
-/** Verifies a feed: the index's signature, the digest of `atoms` (the exact text of `atoms.ndjson`), and every atom. */
+/** Verifies a feed owned by a `did:key`: the index's signature, the digest of `atoms` (the exact text of `atoms.ndjson`), and every atom. */
 export function verifyFeed(index: FeedIndex, atoms: string): FeedVerification;
+/** Verifies a feed whose owner is a did:web or did:webvh, against the owner's resolved DID (as for `verifyWith`). */
+export function verifyFeedWith(index: FeedIndex, atoms: string, resolved: DidDocument | DidLog): FeedVerification;

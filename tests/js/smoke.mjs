@@ -113,6 +113,8 @@ const aliceDoc = tg.resolveDidKey(alice.did);
 assert.equal(aliceDoc.id, alice.did);
 assert.equal(tg.verifyWith(items[0], aliceDoc).valid, true);
 assert.equal(tg.verifyWith(items[0], tg.resolveDidKey(bob.did)).valid, false);
+assert.equal(tg.verifyFeedWith(feed.index, feed.atoms, aliceDoc).valid, true);
+assert.equal(tg.verifyFeedWith(feed.index, feed.atoms, tg.resolveDidKey(bob.did)).valid, false);
 // did:webvh: a log from the DIF test suite (basic-create).
 const webvhLog = readFileSync(new URL("../../crates/trustgraph-core/tests/vectors/didwebvh/basic-create/did.jsonl", import.meta.url), "utf8");
 const webvhDid = "did:webvh:Qmdxt11AjZewCNXX69bpEDobgjySeZ7eFwjf4tgpF6p2Dg:example.com";

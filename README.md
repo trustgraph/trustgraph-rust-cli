@@ -122,7 +122,7 @@ at a time, for scripts that want the pieces.
 | `trust publish [--out DIR] [--well-known] [--as KEY]` | Write your signed atoms as a static feed |
 | `trust follow URL\|DOMAIN\|PATH` | Follow a feed: fetch it, verify every atom, store them |
 | `trust pull [FEED]` | Fetch what's new from the feeds you follow (or one feed) |
-| `trust following` / `trust unfollow FEED` | List or stop following feeds |
+| `trust following [--format]` / `trust unfollow FEED` | List or stop following feeds |
 | `trust info` | Show where keys and data live |
 | `trust completions SHELL` | Shell completions |
 
@@ -133,8 +133,8 @@ contacts and the store live in the platform data directory, or in
 
 **Output formats.** Output is JSON (one object per line) unless you ask for
 something else, whether or not it goes to a terminal, so pipes and scripts
-never change behaviour. `trust lens`, `trust query` and `trust contact list`
-take `--format table` for an aligned table. `trust lens` also takes
+never change behaviour. `trust lens`, `trust query`, `trust contact list` and
+`trust following` take `--format table` for an aligned table. `trust lens` also takes
 `--format dot` (Graphviz) and `--format mermaid` to draw your lens: you, the
 agents along each path of trust, and every rated target, with each edge
 labelled with its rating (and the topic). Distrust is drawn dashed.
@@ -146,6 +146,9 @@ replaced when a contact by that name exists, and is used as is otherwise.
 Contact names may only contain letters, digits, `-` and `_`, so DIDs, URLs
 and anything else with a `:` or `/` are never replaced. Contacts are kept in
 `contacts.json` in the `trust` home; atoms always hold the full identifier.
+Contacts name people, not feeds: `trust follow` and `trust pull` take a
+feed's URL, domain or path, never `@NAME`. `trust following --format table`
+shows each feed's owner by contact name.
 
 ## Sharing
 

@@ -194,6 +194,30 @@ fn follow_finds_well_known_feeds_and_supports_no_pull() {
     assert_eq!(carol.run(&["following"]), "");
 }
 
+#[test]
+fn following_table_names_owners_and_contacts_are_not_feeds() {
+    let (alice, bob) = (User::new(), User::new());
+    alice.rate("https://sushi.example", "0.9");
+    let dir = tempfile::tempdir().unwrap();
+    alice.publish(dir.path(), &[]);
+    bob.run(&["follow", dir.path().to_str().unwrap()]);
+
+    let table = bob.run(&["following", "--format", "table"]);
+    let lines: Vec<&str> = table.lines().collect();
+    assert_eq!(lines.len(), 2, "{table}");
+    assert!(lines[0].starts_with("FEED") && lines[0].contains("OWNER") && lines[0].ends_with("PULLED"), "{table}");
+    assert!(!lines[1].contains(&alice.did), "DIDs are shortened: {table}");
+
+    bob.run(&["contact", "add", "alice", &alice.did]);
+    let table = bob.run(&["following", "--format", "table"]);
+    assert!(table.lines().nth(1).unwrap().contains("  @alice  "), "{table}");
+
+    // Contacts name people, not feeds.
+    for cmd in ["follow", "pull"] {
+        bob.cmd().args([cmd, "@alice"]).assert().failure().stderr(predicate::str::contains("contacts name people"));
+    }
+}
+
 /// Re-signs a feed's index with `key` after changing its atoms, so only
 /// the atoms' own signatures can catch the change.
 fn resign(dir: &Path, key: &Keypair, atoms: &str) {

@@ -3,6 +3,14 @@
 [![CI](https://github.com/trustgraph/trustgraph-rust-cli/actions/workflows/ci.yml/badge.svg)](https://github.com/trustgraph/trustgraph-rust-cli/actions/workflows/ci.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
+> [!IMPORTANT]
+> **This repository has moved.** Trust Graph is moving to a monorepo, and
+> development now continues on the
+> [`next` branch of trustgraph/trustgraph](https://github.com/trustgraph/trustgraph/tree/next),
+> with this repository's full history. If that link doesn't work, go to the
+> root of the [Trust Graph repository](https://github.com/trustgraph/trustgraph).
+> This repository is archived and read-only.
+
 The [Trust Graph](https://trustgraph.net) monorepo: the protocol's reference
 implementation and every project built on it. Trust Graph is an open protocol
 for sourcing and rendering trust relationships.
